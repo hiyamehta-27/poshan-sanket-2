@@ -149,6 +149,28 @@ def health():
     return {"status": "ok", "modules": ["teammate-1-field", "teammate-2-ml", "teammate-3-routing-ledger"]}
 
 
+@app.get("/api/bootstrap")
+def bootstrap_all(village_id: Optional[str] = None, x_role: str = Header(default="AWW")):
+    """Single-request bootstrap so remote/slow connections load in 1 HTTP call instead of 13."""
+    villages = list_villages()
+    vid = village_id or (villages[0]["village_id"] if villages else "v_nandurbar")
+    return {
+        "villages": villages,
+        "active_village_id": vid,
+        "children": list_assessments(x_role=x_role),
+        "foods": list_foods(village_id=vid),
+        "houses": list_houses(village_id=vid),
+        "vault": list_vault(village_id=vid, x_role=x_role),
+        "audit_logs": get_audit_logs(),
+        "centres": list_centres(village_id=vid),
+        "cases": list_cases(village_id=vid, x_role=x_role),
+        "escrow": list_escrow(),
+        "incentives": list_incentives(),
+        "gram_sabha": gram_sabha_wall(),
+        "fed_logs": get_federated_logs(),
+    }
+
+
 # ==================== TEAMMATE 2: VILLAGES, ML, DIET, VOICE, FEDERATED ====================
 @app.get("/api/villages")
 def list_villages():

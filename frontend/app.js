@@ -69,14 +69,27 @@ function switchTab(tabName) {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active-tab", btn.dataset.tab === tabName);
   });
-  if (tabName === "village" && STATE.indiaMap) {
-    setTimeout(() => STATE.indiaMap.invalidateSize(), 120);
-  }
-  if (tabName === "routing" && STATE.facilityMap) {
+  if (tabName === "village") {
     setTimeout(() => {
-      STATE.facilityMap.invalidateSize();
-      renderFacilityMapMarkers();
-    }, 120);
+      if (STATE.indiaMap) {
+        STATE.indiaMap.invalidateSize();
+        renderIndiaMapMarkers();
+      }
+      renderVillageBurdenChart();
+    }, 80);
+  } else if (tabName === "child") {
+    setTimeout(() => renderChildCharts(), 80);
+  } else if (tabName === "diet") {
+    setTimeout(() => renderDietAndVoice(), 80);
+  } else if (tabName === "routing") {
+    setTimeout(() => {
+      if (STATE.facilityMap) {
+        STATE.facilityMap.invalidateSize();
+        renderFacilityMapMarkers();
+      }
+    }, 80);
+  } else if (tabName === "escrow") {
+    setTimeout(() => renderFederatedLogs(), 80);
   }
 }
 
@@ -156,51 +169,46 @@ async function api(url, opts = {}) {
 // -------------------- Bootstrap --------------------
 async function init() {
   updateOfflineUI();
-  const villages = await api("/api/villages");
-  STATE.villages = villages;
+  const data = await api("/api/bootstrap");
+  applyBootstrapData(data);
 
   const sel = document.getElementById("regionSelect");
-  sel.innerHTML = villages
+  sel.innerHTML = STATE.villages
     .map((v) => `<option value="${v.village_id}">${v.district_name} (${v.state_name})</option>`)
     .join("");
   sel.addEventListener("change", () => selectVillage(sel.value));
 
   initMaps();
-  if (villages.length > 0) {
-    await selectVillage(villages[0].village_id);
+  if (STATE.villages.length > 0) {
+    STATE.activeVillage = STATE.villages.find((v) => v.village_id === data.active_village_id) || STATE.villages[0];
+    document.getElementById("regionSelect").value = STATE.activeVillage.village_id;
+    renderAllCurrentState();
+    const matchChild = STATE.children.find((c) => c.village_id === STATE.activeVillage.village_id) || STATE.children[0];
+    if (matchChild) {
+      await loadChildIntoFormOnly(matchChild);
+    }
   }
 }
 
-async function refreshAllData() {
-  if (!STATE.activeVillage) return;
-  const vid = STATE.activeVillage.village_id;
-  const [children, foods, houses, vault, auditLogs, centres, cases, escrow, incentives, gramSabha, fedLogs] =
-    await Promise.all([
-      api("/api/children"),
-      api(`/api/foods?village_id=${vid}`),
-      api(`/api/t1/houses?village_id=${vid}`),
-      api(`/api/t1/vault?village_id=${vid}`),
-      api("/api/t1/audit-logs"),
-      api(`/api/t3/centres?village_id=${vid}`),
-      api(`/api/t3/cases?village_id=${vid}`),
-      api("/api/t3/escrow"),
-      api("/api/t3/incentives"),
-      api("/api/t3/gram-sabha"),
-      api("/api/federated/logs"),
-    ]);
+function applyBootstrapData(data) {
+  STATE.villages = data.villages;
+  STATE.children = data.children;
+  STATE.foods = data.foods;
+  STATE.houses = data.houses;
+  STATE.vault = data.vault;
+  STATE.auditLogs = data.audit_logs;
+  STATE.centres = data.centres;
+  STATE.cases = data.cases;
+  STATE.escrow = data.escrow;
+  STATE.incentives = data.incentives;
+  STATE.gramSabha = data.gram_sabha;
+  STATE.fedLogs = data.fed_logs;
+}
 
-  STATE.children = children;
-  STATE.foods = foods;
-  STATE.houses = houses;
-  STATE.vault = vault;
-  STATE.auditLogs = auditLogs;
-  STATE.centres = centres;
-  STATE.cases = cases;
-  STATE.escrow = escrow;
-  STATE.incentives = incentives;
-  STATE.gramSabha = gramSabha;
-  STATE.fedLogs = fedLogs;
-
+function renderAllCurrentState() {
+  renderVillagePanel();
+  renderIndiaMapMarkers();
+  renderVillageBurdenChart();
   renderHouses();
   renderVaultAndAudit();
   renderFoodInventory();
@@ -213,19 +221,51 @@ async function refreshAllData() {
   renderFederatedLogs();
 }
 
+async function refreshAllData() {
+  if (!STATE.activeVillage) return;
+  const data = await api(`/api/bootstrap?village_id=${STATE.activeVillage.village_id}`);
+  applyBootstrapData(data);
+  renderAllCurrentState();
+}
+
 async function selectVillage(villageId) {
   STATE.activeVillage = STATE.villages.find((v) => v.village_id === villageId);
   document.getElementById("regionSelect").value = villageId;
 
   await refreshAllData();
-  renderVillagePanel();
-  renderIndiaMapMarkers();
-  renderVillageBurdenChart();
 
   const matchChild = STATE.children.find((c) => c.village_id === villageId) || STATE.children[0];
   if (matchChild) {
-    await loadChildIntoFormAndAssess(matchChild, false);
+    await loadChildIntoFormOnly(matchChild);
   }
+}
+
+async function loadChildIntoFormOnly(c) {
+  STATE.activeChild = c;
+  document.getElementById("cAlias").value = c.child_alias;
+  document.getElementById("cAge").value = c.age_months;
+  document.getElementById("cSex").value = c.sex;
+  document.getElementById("cBirthWt").value = c.birth_weight_kg;
+  document.getElementById("cWeight").value = c.weight_kg;
+  document.getElementById("cLength").value = c.length_cm;
+  document.getElementById("cMuac").value = c.muac_cm || "";
+  document.getElementById("cHb").value = c.hb_g_dl;
+  document.getElementById("cVel").value = c.growth_velocity_g_mo;
+
+  document.getElementById("cPallor").checked = !!c.pallor;
+  document.getElementById("cNeck").checked = !!c.neck_swelling;
+  document.getElementById("cBowed").checked = !!c.bowed_legs;
+  document.getElementById("cBitot").checked = !!c.bitot_spots;
+  document.getElementById("cDia").checked = !!c.diarrhea_recent;
+  document.getElementById("cJoint").checked = !!c.joint_pain;
+  document.getElementById("cAppetite").checked = !!c.appetite_poor;
+  document.getElementById("cUpf").checked = !!c.upf_junk_food_high;
+  document.getElementById("cOedema").checked = !!c.oedema;
+  document.getElementById("cDanger").checked = !!c.danger_signs;
+  renderChildChips();
+  renderChildResult();
+  renderChildCharts();
+  renderDietAndVoice();
 }
 
 // -------------------- Maps Init --------------------
@@ -622,7 +662,7 @@ function renderChildChips() {
           renderIndiaMapMarkers();
           renderVillageBurdenChart();
         }
-        await loadChildIntoFormAndAssess(ch, false);
+        await loadChildIntoFormOnly(ch);
       }
     });
   });
