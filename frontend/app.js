@@ -362,58 +362,70 @@ document.getElementById("simBleBtn").addEventListener("click", () => {
 
 document.getElementById("awwFieldForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = {
-    child_alias: document.getElementById("fAlias").value,
-    village_id: STATE.activeVillage.village_id,
-    age_months: parseInt(document.getElementById("fAge").value, 10),
-    sex: document.getElementById("fSex").value,
-    weight_kg: parseFloat(document.getElementById("fWeight").value),
-    length_cm: parseFloat(document.getElementById("fLength").value),
-    muac_cm: parseFloat(document.getElementById("fMuac").value) || null,
-    hb_g_dl: parseFloat(document.getElementById("fHb").value),
-    birth_weight_kg: 2.4,
-    growth_velocity_g_mo: 115,
-    pallor: document.getElementById("fPallor").checked ? 1 : 0,
-    diarrhea_recent: document.getElementById("fDia").checked ? 1 : 0,
-    joint_pain: document.getElementById("fJoint").checked ? 1 : 0,
-    neck_swelling: document.getElementById("fNeck").checked ? 1 : 0,
-    bowed_legs: document.getElementById("fBowed").checked ? 1 : 0,
-    appetite_poor: document.getElementById("fAppetite").checked ? 1 : 0,
-    save_record: true,
-  };
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  const origText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Checking & Saving...";
+  try {
+    const payload = {
+      child_alias: document.getElementById("fAlias").value.trim() || "Custom Child",
+      village_id: STATE.activeVillage.village_id,
+      age_months: parseInt(document.getElementById("fAge").value, 10),
+      sex: document.getElementById("fSex").value,
+      weight_kg: parseFloat(document.getElementById("fWeight").value),
+      length_cm: parseFloat(document.getElementById("fLength").value),
+      muac_cm: parseFloat(document.getElementById("fMuac").value) || null,
+      hb_g_dl: parseFloat(document.getElementById("fHb").value),
+      birth_weight_kg: 2.4,
+      growth_velocity_g_mo: 115,
+      pallor: document.getElementById("fPallor").checked ? 1 : 0,
+      diarrhea_recent: document.getElementById("fDia").checked ? 1 : 0,
+      joint_pain: document.getElementById("fJoint").checked ? 1 : 0,
+      neck_swelling: document.getElementById("fNeck").checked ? 1 : 0,
+      bowed_legs: document.getElementById("fBowed").checked ? 1 : 0,
+      appetite_poor: document.getElementById("fAppetite").checked ? 1 : 0,
+      save_record: true,
+    };
 
-  if (STATE.offlineMode) {
-    STATE.offlineQueue.push(payload);
-    localStorage.setItem("ps2_offline_queue", JSON.stringify(STATE.offlineQueue));
-    updateOfflineUI();
+    if (STATE.offlineMode) {
+      STATE.offlineQueue.push(payload);
+      localStorage.setItem("ps2_offline_queue", JSON.stringify(STATE.offlineQueue));
+      updateOfflineUI();
+      const box = document.getElementById("fieldResultBox");
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="font-bold text-amber-800">🔒 Saved to Phone Offline Queue</div><div>Click "Upload Saved" when internet returns.</div>`;
+      return;
+    }
+
+    const res = await api("/api/assess", { method: "POST", body: JSON.stringify(payload) });
+    await refreshAllData();
+    await loadChildIntoFormOnly(res);
+
     const box = document.getElementById("fieldResultBox");
     box.classList.remove("hidden");
-    box.innerHTML = `<div class="font-bold text-amber-800">🔒 Saved to Encrypted Offline Storage (Dead Zone Mode)</div><div>Queued for auto-sync when signal returns. Local SLA timer started.</div>`;
-    return;
+    box.innerHTML = `
+      <div class="flex items-center justify-between">
+        <strong class="text-slate-900">Saved: ${res.child_alias} (${res.child_code})</strong>
+        <span class="badge badge-${res.final_status}">${res.final_status}</span>
+      </div>
+      <div>Growth Score (WHZ): <b>${res.whz} SD</b> • Risk Score: <b>${res.ml_risk_score}/100</b></div>
+      ${
+        res.allocated_centre
+          ? `<div class="text-[#0F4C5C] font-semibold">Assigned (${res.opened_case_id}): ${res.allocated_centre.centre_name} — ${res.allocated_centre.allocation_reason}</div>`
+          : `<div class="text-emerald-700 font-semibold">Healthy — routine monthly checkup.</div>`
+      }
+      <div class="pt-1 flex gap-3">
+        <button type="button" onclick="switchTab('child')" class="text-[#0F4C5C] font-bold underline cursor-pointer">View Health Report &amp; Graphs →</button>
+        <button type="button" onclick="switchTab('diet')" class="text-amber-700 font-bold underline cursor-pointer">View Diet &amp; Voice →</button>
+      </div>
+    `;
+    showToast(`Saved ${res.child_alias} (${res.final_status}) & updated all tabs!`);
+  } catch (err) {
+    showToast(`Error: ${err.message}`, true);
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
   }
-
-  const res = await api("/api/assess", { method: "POST", body: JSON.stringify(payload) });
-  STATE.activeChild = res;
-  await refreshAllData();
-  renderChildResult();
-  renderChildCharts();
-  renderDietAndVoice();
-
-  const box = document.getElementById("fieldResultBox");
-  box.classList.remove("hidden");
-  box.innerHTML = `
-    <div class="flex items-center justify-between">
-      <strong class="text-slate-900">Saved &amp; Tokenized: ${res.child_code}</strong>
-      <span class="badge badge-${res.final_status}">${res.final_status}</span>
-    </div>
-    <div>WHO WHZ: <b>${res.whz} SD</b> • ML Score: <b>${res.ml_risk_score}/100</b></div>
-    ${
-      res.allocated_centre
-        ? `<div class="text-[#0F4C5C] font-semibold">Auto-Allocated (${res.opened_case_id}): ${res.allocated_centre.centre_name} — ${res.allocated_centre.allocation_reason}</div>`
-        : `<div class="text-emerald-700 font-semibold">Healthy — routine monthly AWC growth monitoring.</div>`
-    }
-  `;
-  showToast(`Checkup saved (${res.final_status}) & routed automatically!`);
 });
 
 function renderHouses() {
@@ -729,8 +741,29 @@ async function runChildAssessment(saveRecord = true, existingCode = null) {
 
 document.getElementById("childForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await runChildAssessment(true);
-  showToast("WHO Rules + ML Model 2 Comparison updated!");
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  const origText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Calculating...";
+  try {
+    await runChildAssessment(true);
+    // Sync Tab 1 form fields as well so both tabs stay consistent
+    if (STATE.activeChild) {
+      document.getElementById("fAlias").value = STATE.activeChild.child_alias;
+      document.getElementById("fAge").value = STATE.activeChild.age_months;
+      document.getElementById("fSex").value = STATE.activeChild.sex;
+      document.getElementById("fWeight").value = STATE.activeChild.weight_kg;
+      document.getElementById("fLength").value = STATE.activeChild.length_cm;
+      document.getElementById("fMuac").value = STATE.activeChild.muac_cm || "";
+      document.getElementById("fHb").value = STATE.activeChild.hb_g_dl;
+    }
+    showToast(`Updated ${STATE.activeChild.child_alias} — graphs, diet & care plan refreshed!`);
+  } catch (err) {
+    showToast(`Error: ${err.message}`, true);
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
+  }
 });
 
 function renderChildResult() {
